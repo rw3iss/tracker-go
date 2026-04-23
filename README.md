@@ -1,0 +1,194 @@
+# tracker-go
+
+Go client for the Vendidit tracker server. Zero external dependencies (stdlib only).
+
+## Install
+
+```bash
+go get github.com/Vendidit/tracker-go
+```
+
+## Quickstart
+
+```go
+package main
+
+import (
+    "errors"
+    tracker "github.com/Vendidit/tracker-go"
+)
+
+func main() {
+    // Initialize the singleton
+    t := tracker.Init(tracker.Config{
+        Endpoint:    "https://tracker.vendidit.com",
+        AppID:       "api-server",
+        APIKey:      "your-api-key",
+        Environment: "production",
+        AppVersion:  "2.1.0",
+    })
+    defer t.Close()
+
+    // Set persistent context
+    t.SetContext("userId", "u-42")
+
+    // Track events
+    t.Info("Server started")
+    t.Warn("High memory usage", tracker.WithPayload(map[string]interface{}{
+        "memoryMB": 950,
+    }))
+    t.Error(errors.New("database connection failed"))
+
+    // Domain-specific tracking (auto-extracts "auction" as category)
+    t.Track("auction:stale-state", tracker.WithPayload(map[string]interface{}{
+        "auctionId": 123,
+    }))
+
+    // Custom analytics event
+    t.Event("page_view", tracker.WithTags("marketing"), tracker.WithPayload(map[string]interface{}{
+        "page": "/auctions",
+    }))
+}
+```
+
+## Configuration
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Endpoint` | `string` | (required) | Tracker server base URL |
+| `AppID` | `string` | `""` | Application identifier |
+| `APIKey` | `string` | `""` | Sent as `X-Tracker-Key` header |
+| `Environment` | `string` | `""` | Merged into event context |
+| `AppVersion` | `string` | `""` | Merged into event context |
+| `BatchSize` | `int` | `50` | Max events before auto-flush |
+| `FlushIntervalMs` | `int` | `5000` | Periodic flush interval (ms) |
+| `MaxRetries` | `int` | `3` | Retry attempts on 5xx/network errors |
+| `MinLevel` | `EventType` | `""` | Drop events below this severity |
+| `BeforeSend` | `func(*Event) *Event` | `nil` | Modify/drop events before queueing |
+| `Debug` | `bool` | `false` | Log internal diagnostics |
+
+## Methods
+
+### Convenience methods
+
+```go
+client.Error(err error, opts ...Option)     // error level, auto-serializes the error
+client.Warn(msg string, opts ...Option)     // warning level
+client.Info(msg string, opts ...Option)     // info level
+client.Debug(msg string, opts ...Option)    // debug level
+client.Event(name string, opts ...Option)   // custom analytics event
+client.Track(name string, opts ...Option)   // event with auto-extracted category from "prefix:name"
+```
+
+### Low-level
+
+```go
+client.Capture(event Event)  // queue a raw Event struct
+```
+
+### Context
+
+```go
+client.SetContext(key string, value interface{})  // set a persistent context field
+client.ClearContext()                              // remove all context
+client.GetContext() map[string]interface{}         // get a copy of current context
+```
+
+### Lifecycle
+
+```go
+client.Flush()  // block until all queued events are sent
+client.Close()  // flush + stop background goroutine
+```
+
+### Singleton
+
+```go
+tracker.Init(config)    // create client and set as default
+tracker.Default()       // get the default client
+```
+
+## Options
+
+Options modify an event before it is queued:
+
+```go
+tracker.WithPayload(map[string]interface{}{"orderId": 42})
+tracker.WithTags("critical", "database")
+tracker.WithCategory("db")
+tracker.WithContext(map[string]interface{}{"requestId": "req-123"})
+```
+
+## Error handling
+
+```go
+err := someOperation()
+if err != nil {
+    client.Error(err,
+        tracker.WithPayload(map[string]interface{}{
+            "operation": "createOrder",
+            "orderId":   orderId,
+        }),
+        tracker.WithTags("orders"),
+    )
+}
+```
+
+Errors are serialized with type name, message, and goroutine stack trace.
+
+## MinLevel filtering
+
+Set `MinLevel` to drop low-severity events. Events of type `"event"` always pass regardless.
+
+```go
+c := tracker.New(tracker.Config{
+    Endpoint: "https://tracker.vendidit.com",
+    MinLevel: tracker.EventTypeWarning, // drops debug and info
+})
+```
+
+Severity order: `error > warning > info > debug > event` (event always passes).
+
+## BeforeSend hook
+
+Modify or drop events before they enter the queue:
+
+```go
+c := tracker.New(tracker.Config{
+    Endpoint: "https://tracker.vendidit.com",
+    BeforeSend: func(e *tracker.Event) *tracker.Event {
+        // Redact sensitive data
+        if e.Payload != nil {
+            delete(e.Payload, "password")
+        }
+        // Drop noisy events
+        if e.Message == "health check" {
+            return nil
+        }
+        return e
+    },
+})
+```
+
+## Shutdown
+
+Always call `Close()` (or `Flush()`) before process exit to drain queued events:
+
+```go
+func main() {
+    t := tracker.Init(tracker.Config{Endpoint: "..."})
+    defer t.Close()
+
+    // ... application code ...
+}
+```
+
+## Retry behavior
+
+- Network errors and 5xx responses are retried with exponential backoff (1s, 2s, 4s)
+- 4xx responses are not retried (indicates a client-side problem)
+- After all retries are exhausted, events are dropped (logged if Debug is enabled)
+
+## Thread safety
+
+All public methods are safe for concurrent use from multiple goroutines. The event queue uses a buffered channel, and context is protected by a read-write mutex.

@@ -1,0 +1,59 @@
+package tracker
+
+// EventType represents the severity/category of a tracked event.
+type EventType string
+
+const (
+	EventTypeError   EventType = "error"
+	EventTypeWarning EventType = "warning"
+	EventTypeInfo    EventType = "info"
+	EventTypeDebug   EventType = "debug"
+	EventTypeEvent   EventType = "event"
+)
+
+// eventSeverity returns a numeric severity for level filtering.
+// Higher number = higher severity. Event type always passes filters.
+func eventSeverity(t EventType) int {
+	switch t {
+	case EventTypeError:
+		return 4
+	case EventTypeWarning:
+		return 3
+	case EventTypeInfo:
+		return 2
+	case EventTypeDebug:
+		return 1
+	case EventTypeEvent:
+		return -1 // always passes
+	default:
+		return 0
+	}
+}
+
+// SerializedError represents a language-native error converted to a
+// portable JSON structure matching the tracker API contract.
+type SerializedError struct {
+	Name    string `json:"name"`
+	Message string `json:"message"`
+	Stack   string `json:"stack,omitempty"`
+}
+
+// Context is an open map merged into every outgoing event.
+type Context map[string]interface{}
+
+// Event is the payload sent to the tracker server.
+// Fields match the TrackerEvent schema in the API contract.
+type Event struct {
+	Type      EventType        `json:"type"`
+	Message   string           `json:"message"`
+	Timestamp int64            `json:"timestamp"`
+	AppID     string           `json:"appId,omitempty"`
+	Category  string           `json:"category,omitempty"`
+	Payload   map[string]interface{} `json:"payload,omitempty"`
+	Tags      []string         `json:"tags,omitempty"`
+	Error     *SerializedError `json:"error,omitempty"`
+	Context   Context          `json:"context,omitempty"`
+}
+
+// Option is a functional option applied to an Event before it is queued.
+type Option func(*Event)

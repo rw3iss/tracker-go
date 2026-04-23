@@ -1,0 +1,405 @@
+package tracker
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Config holds all settings for a tracker Client.
+type Config struct {
+	// Endpoint is the base URL of the tracker server (required).
+	// Events are POSTed to {Endpoint}/tracker/events.
+	Endpoint string
+
+	// AppID identifies this application in tracked events.
+	AppID string
+
+	// APIKey is sent as X-Tracker-Key header. Optional.
+	APIKey string
+
+	// Environment is merged into every event's context (e.g. "production").
+	Environment string
+
+	// AppVersion is merged into every event's context.
+	AppVersion string
+
+	// BatchSize is the max number of events buffered before an automatic flush.
+	// Default: 50.
+	BatchSize int
+
+	// FlushIntervalMs is the periodic flush interval in milliseconds.
+	// Default: 5000.
+	FlushIntervalMs int
+
+	// MaxRetries is the number of retry attempts on 5xx / network errors.
+	// Default: 3.
+	MaxRetries int
+
+	// MinLevel filters events below this severity. Events of type "event"
+	// always pass regardless of this setting.
+	// Valid values: "error", "warning", "info", "debug", "" (no filter).
+	MinLevel EventType
+
+	// BeforeSend is called before an event is queued. Return nil to drop it.
+	BeforeSend func(*Event) *Event
+
+	// Debug enables internal diagnostic logging.
+	Debug bool
+}
+
+func (c *Config) applyDefaults() {
+	if c.BatchSize <= 0 {
+		c.BatchSize = 50
+	}
+	if c.FlushIntervalMs <= 0 {
+		c.FlushIntervalMs = 5000
+	}
+	if c.MaxRetries <= 0 {
+		c.MaxRetries = 3
+	}
+}
+
+// Client is a thread-safe tracker that queues events and flushes them in
+// batches to the tracker server.
+type Client struct {
+	config  Config
+	queue   chan *Event
+	ctx     Context
+	ctxMu   sync.RWMutex
+	http    *http.Client
+	done    chan struct{}
+	flush   chan chan struct{}
+	wg      sync.WaitGroup
+}
+
+// singleton
+var (
+	defaultClient *Client
+	defaultMu     sync.RWMutex
+)
+
+// Init creates a new Client from config and sets it as the package-level default.
+func Init(config Config) *Client {
+	c := New(config)
+	defaultMu.Lock()
+	defaultClient = c
+	defaultMu.Unlock()
+	return c
+}
+
+// Default returns the package-level singleton Client, or nil if Init has not been called.
+func Default() *Client {
+	defaultMu.RLock()
+	defer defaultMu.RUnlock()
+	return defaultClient
+}
+
+// New creates and starts a Client. The background flush goroutine begins immediately.
+func New(config Config) *Client {
+	config.applyDefaults()
+
+	c := &Client{
+		config: config,
+		queue:  make(chan *Event, config.BatchSize*4),
+		ctx:    make(Context),
+		http:   &http.Client{Timeout: 10 * time.Second},
+		done:   make(chan struct{}),
+		flush:  make(chan chan struct{}),
+	}
+
+	c.wg.Add(1)
+	go c.flushLoop()
+	return c
+}
+
+// --- Convenience methods ---
+
+// Error captures an error-level event from a Go error.
+func (c *Client) Error(err error, opts ...Option) {
+	se := SerializeError(err)
+	ev := c.newEvent(EventTypeError, err.Error(), opts...)
+	ev.Error = &se
+	c.Capture(*ev)
+}
+
+// Warn captures a warning-level event.
+func (c *Client) Warn(msg string, opts ...Option) {
+	c.Capture(*c.newEvent(EventTypeWarning, msg, opts...))
+}
+
+// Info captures an info-level event.
+func (c *Client) Info(msg string, opts ...Option) {
+	c.Capture(*c.newEvent(EventTypeInfo, msg, opts...))
+}
+
+// Debug captures a debug-level event.
+func (c *Client) Debug(msg string, opts ...Option) {
+	c.Capture(*c.newEvent(EventTypeDebug, msg, opts...))
+}
+
+// Event captures a custom analytics event.
+func (c *Client) Event(name string, opts ...Option) {
+	c.Capture(*c.newEvent(EventTypeEvent, name, opts...))
+}
+
+// Track captures a custom event and auto-extracts a category from "prefix:name" format.
+func (c *Client) Track(name string, opts ...Option) {
+	ev := c.newEvent(EventTypeEvent, name, opts...)
+	if ev.Category == "" {
+		if idx := strings.Index(name, ":"); idx > 0 {
+			ev.Category = name[:idx]
+		}
+	}
+	c.Capture(*ev)
+}
+
+// Capture queues a raw event for delivery. This is the low-level entry point.
+func (c *Client) Capture(event Event) {
+	// min-level filter (event type always passes)
+	if c.config.MinLevel != "" && event.Type != EventTypeEvent {
+		if eventSeverity(event.Type) < eventSeverity(c.config.MinLevel) {
+			return
+		}
+	}
+
+	// beforeSend hook
+	if c.config.BeforeSend != nil {
+		result := c.config.BeforeSend(&event)
+		if result == nil {
+			return
+		}
+		event = *result
+	}
+
+	select {
+	case c.queue <- &event:
+	default:
+		if c.config.Debug {
+			log.Println("[tracker] queue full, dropping event:", event.Message)
+		}
+	}
+}
+
+// --- Context management ---
+
+// SetContext sets a single key-value pair in the persistent context.
+func (c *Client) SetContext(key string, value interface{}) {
+	c.ctxMu.Lock()
+	c.ctx[key] = value
+	c.ctxMu.Unlock()
+}
+
+// ClearContext removes all persistent context.
+func (c *Client) ClearContext() {
+	c.ctxMu.Lock()
+	c.ctx = make(Context)
+	c.ctxMu.Unlock()
+}
+
+// GetContext returns a copy of the current persistent context.
+func (c *Client) GetContext() map[string]interface{} {
+	c.ctxMu.RLock()
+	defer c.ctxMu.RUnlock()
+	out := make(map[string]interface{}, len(c.ctx))
+	for k, v := range c.ctx {
+		out[k] = v
+	}
+	return out
+}
+
+// --- Flush / Close ---
+
+// Flush blocks until all currently queued events have been sent.
+func (c *Client) Flush() {
+	ch := make(chan struct{})
+	c.flush <- ch
+	<-ch
+}
+
+// Close flushes remaining events and stops the background goroutine.
+func (c *Client) Close() {
+	close(c.done)
+	c.wg.Wait()
+}
+
+// --- Internal ---
+
+func (c *Client) newEvent(typ EventType, msg string, opts ...Option) *Event {
+	ev := &Event{
+		Type:      typ,
+		Message:   msg,
+		Timestamp: time.Now().UnixMilli(),
+	}
+
+	if c.config.AppID != "" {
+		ev.AppID = c.config.AppID
+	}
+
+	// merge persistent context
+	c.ctxMu.RLock()
+	if len(c.ctx) > 0 || c.config.Environment != "" || c.config.AppVersion != "" {
+		ev.Context = make(Context)
+		for k, v := range c.ctx {
+			ev.Context[k] = v
+		}
+	}
+	c.ctxMu.RUnlock()
+
+	if c.config.Environment != "" {
+		if ev.Context == nil {
+			ev.Context = make(Context)
+		}
+		ev.Context["environment"] = c.config.Environment
+	}
+	if c.config.AppVersion != "" {
+		if ev.Context == nil {
+			ev.Context = make(Context)
+		}
+		ev.Context["appVersion"] = c.config.AppVersion
+	}
+
+	for _, opt := range opts {
+		opt(ev)
+	}
+
+	return ev
+}
+
+func (c *Client) flushLoop() {
+	defer c.wg.Done()
+
+	ticker := time.NewTicker(time.Duration(c.config.FlushIntervalMs) * time.Millisecond)
+	defer ticker.Stop()
+
+	var batch []*Event
+
+	sendBatch := func() {
+		if len(batch) == 0 {
+			return
+		}
+		toSend := batch
+		batch = nil
+		c.sendEvents(toSend)
+	}
+
+	drainQueue := func() {
+		for {
+			select {
+			case ev := <-c.queue:
+				batch = append(batch, ev)
+			default:
+				return
+			}
+		}
+	}
+
+	for {
+		select {
+		case ev := <-c.queue:
+			batch = append(batch, ev)
+			if len(batch) >= c.config.BatchSize {
+				sendBatch()
+			}
+
+		case <-ticker.C:
+			drainQueue()
+			sendBatch()
+
+		case ch := <-c.flush:
+			drainQueue()
+			sendBatch()
+			close(ch)
+
+		case <-c.done:
+			drainQueue()
+			sendBatch()
+			return
+		}
+	}
+}
+
+func (c *Client) sendEvents(events []*Event) {
+	if len(events) == 0 {
+		return
+	}
+
+	body, err := json.Marshal(events)
+	if err != nil {
+		if c.config.Debug {
+			log.Println("[tracker] marshal error:", err)
+		}
+		return
+	}
+
+	endpoint := strings.TrimRight(c.config.Endpoint, "/") + "/tracker/events"
+
+	for attempt := 0; attempt < c.config.MaxRetries; attempt++ {
+		if attempt > 0 {
+			delay := time.Duration(1<<(attempt-1)) * time.Second // 1s, 2s, 4s
+			time.Sleep(delay)
+		}
+
+		req, err := http.NewRequest("POST", endpoint, bytes.NewReader(body))
+		if err != nil {
+			if c.config.Debug {
+				log.Println("[tracker] request creation error:", err)
+			}
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if c.config.APIKey != "" {
+			req.Header.Set("X-Tracker-Key", c.config.APIKey)
+		}
+
+		resp, err := c.http.Do(req)
+		if err != nil {
+			if c.config.Debug {
+				log.Printf("[tracker] network error (attempt %d/%d): %v", attempt+1, c.config.MaxRetries, err)
+			}
+			continue // retry on network error
+		}
+		resp.Body.Close()
+
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if c.config.Debug {
+				log.Printf("[tracker] sent %d events", len(events))
+			}
+			return // success
+		}
+
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			if c.config.Debug {
+				log.Printf("[tracker] client error %d, not retrying", resp.StatusCode)
+			}
+			return // don't retry 4xx
+		}
+
+		// 5xx — retry
+		if c.config.Debug {
+			log.Printf("[tracker] server error %d (attempt %d/%d)", resp.StatusCode, attempt+1, c.config.MaxRetries)
+		}
+	}
+
+	if c.config.Debug {
+		log.Printf("[tracker] all %d retries exhausted, dropping %d events", c.config.MaxRetries, len(events))
+	}
+}
+
+// debugf logs only when Debug is enabled.
+func (c *Client) debugf(format string, args ...interface{}) {
+	if c.config.Debug {
+		log.Printf("[tracker] "+format, args...)
+	}
+}
+
+// String returns a summary of the client configuration.
+func (c *Client) String() string {
+	return fmt.Sprintf("tracker.Client{endpoint=%s, appId=%s, batchSize=%d}",
+		c.config.Endpoint, c.config.AppID, c.config.BatchSize)
+}
