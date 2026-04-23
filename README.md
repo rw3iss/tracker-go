@@ -2,6 +2,10 @@
 
 Go client for the Vendidit tracker server. Zero external dependencies (stdlib only).
 
+**[API Contract](https://github.com/Vendidit/tracker/blob/main/docs/API_CONTRACT.md)** | **[TypeScript API Reference](https://github.com/Vendidit/tracker/tree/main/docs/api)**
+
+Also available: [PHP client](https://github.com/Vendidit/tracker-php)
+
 ## Install
 
 ```bash
