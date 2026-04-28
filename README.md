@@ -1,10 +1,17 @@
 # tracker-go
 
-Go client for the Vendidit tracker server. Zero external dependencies (stdlib only).
+Go SDK for the Vendidit tracker platform — stdlib-only, zero external
+dependencies. Mirrors the surface of the [TypeScript emitter](https://tracker.vendidit.com/docs/sdk/typescript/)
+and speaks the same wire format, so events from Go services land in the
+same dashboard as everything else.
 
-**[API Contract](https://github.com/Vendidit/tracker/blob/main/docs/API_CONTRACT.md)** | **[TypeScript API Reference](https://github.com/Vendidit/tracker/tree/main/docs/api)**
+## Documentation
 
-Also available: [PHP client](https://github.com/Vendidit/tracker-php)
+- 📖 **[tracker.vendidit.com/docs](https://tracker.vendidit.com/docs/)** — full platform docs
+- 🚀 **[Go SDK guide](https://tracker.vendidit.com/docs/sdk/go/)** — install, init, capture
+- 📜 **[HTTP API contract](https://tracker.vendidit.com/docs/api/contract/)** — wire format
+
+Other SDKs: [TypeScript](https://github.com/Vendidit/tracker) · [PHP](https://github.com/Vendidit/tracker-php)
 
 ## Install
 
