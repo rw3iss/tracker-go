@@ -56,9 +56,10 @@ func SerializeErrorAt(err error, file string, line int) SerializedError {
 	return out
 }
 
-// serializeErrorMinimal returns name/message/stack only — the cheap path
-// taken when ErrorEnrichment is set to "minimal". Skips the unwrap walk
-// and code-interface probes.
+// serializeErrorMinimal returns name/message/stack only — taken when
+// ErrorEnrichment is set to "minimal". Motivation is payload size, not
+// CPU: runtime.Stack still runs and dominates cost. We just skip the
+// unwrap walk and code-interface probes so the JSON body shrinks.
 func serializeErrorMinimal(err error) SerializedError {
 	if err == nil {
 		return SerializedError{Name: "NilError", Message: "<nil>"}

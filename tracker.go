@@ -59,9 +59,13 @@ type Config struct {
 	//   "full" (default, also used when empty) — name, message, stack,
 	//     plus best-effort file/line (caller frame), code (Code() method),
 	//     and the wrapped-cause chain (errors.Unwrap).
-	//   "minimal" — name, message, stack only. Skips the caller lookup
-	//     and the unwrap walk. Use this for very-high-rate error capture
-	//     where the few-µs cost matters.
+	//   "minimal" — name, message, stack only.
+	//
+	// Primarily a payload-size knob. CPU-wise the savings here are
+	// negligible — runtime.Stack runs in both modes (and dominates
+	// cost); "minimal" only skips a runtime.Caller lookup, three Code()
+	// type assertions, and the errors.Unwrap walk. The real benefit is
+	// fewer bytes on the wire when shipping at high volume.
 	ErrorEnrichment ErrorEnrichmentMode
 }
 

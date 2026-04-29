@@ -160,7 +160,7 @@ c.Error(wrapped)
 
 See the [HTTP API contract](https://tracker.vendidit.com/docs/api/contract/) for the full wire shape.
 
-Set `ErrorEnrichment: tracker.ErrorEnrichmentMinimal` on `Config` to opt out of the extra fields and emit only `name` / `message` / `stack`. Useful for very-high-rate error capture; the default `"full"` mode adds a single `runtime.Caller` plus an `errors.Unwrap` walk on top of the existing `runtime.Stack` cost — usually negligible.
+Set `ErrorEnrichment: tracker.ErrorEnrichmentMinimal` on `Config` to drop the extra fields and emit only `name` / `message` / `stack`. Primarily a **payload-size knob** — at high volume the per-frame fields and a 5-deep `previous` chain add real bytes on the wire. CPU-wise the savings are negligible: `runtime.Stack` runs in both modes (and dominates cost); "minimal" only skips a `runtime.Caller`, three `Code()` type assertions, and the `errors.Unwrap` walk.
 
 ## MinLevel filtering
 
