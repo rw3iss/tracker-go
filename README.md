@@ -218,3 +218,17 @@ func main() {
 ## Thread safety
 
 All public methods are safe for concurrent use from multiple goroutines. The event queue uses a buffered channel, and context is protected by a read-write mutex.
+
+## Benchmarks
+
+Perf and payload-size measurements live in `errors_bench_test.go`, gated behind the `benchmark` build tag so they stay out of the default `go test` run.
+
+```bash
+# testing.B benchmarks
+go test -tags=benchmark -bench=BenchmarkSerializeError -benchmem -benchtime=2s .
+
+# Human-readable summary (size + CPU per call, used to write the README)
+go test -tags=benchmark -run=TestSerializeErrorReport -v .
+```
+
+Latest result on a representative 3-deep cause chain (Linux x86_64, Go 1.x): **`minimal` payload ~44% smaller; CPU saving ~1.1µs/call**. The `runtime.Stack` walk runs in both modes and dominates cost — minimal mode is mostly a payload-size knob, not a CPU one.
