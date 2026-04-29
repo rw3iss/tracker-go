@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -121,9 +122,23 @@ func New(config Config) *Client {
 // --- Convenience methods ---
 
 // Error captures an error-level event from a Go error.
+//
+// The caller's file/line is stamped onto SerializedError so triage can
+// jump to the throw site. The wrapped-error chain (errors.Unwrap) is
+// walked up to maxPreviousDepth and serialized as Previous, mirroring
+// the TypeScript and PHP SDKs.
 func (c *Client) Error(err error, opts ...Option) {
-	se := SerializeError(err)
-	ev := c.newEvent(EventTypeError, err.Error(), opts...)
+	var se SerializedError
+	if _, file, line, ok := runtime.Caller(1); ok {
+		se = SerializeErrorAt(err, file, line)
+	} else {
+		se = SerializeError(err)
+	}
+	msg := "<nil>"
+	if err != nil {
+		msg = err.Error()
+	}
+	ev := c.newEvent(EventTypeError, msg, opts...)
 	ev.Error = &se
 	c.Capture(*ev)
 }

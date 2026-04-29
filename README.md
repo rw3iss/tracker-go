@@ -145,7 +145,20 @@ if err != nil {
 }
 ```
 
-Errors are serialized with type name, message, and goroutine stack trace.
+Errors are serialized with type name, message, goroutine stack, and a few enrichment fields that match the TypeScript and PHP SDKs:
+
+- **`file` / `line`** — the caller of `Client.Error` (captured via `runtime.Caller`), so the dashboard can link to the throw site.
+- **`code`** — pulled off any error that exposes `Code() int`, `Code() int64`, or `Code() string`. Useful for gRPC status, HTTP status, or domain error codes.
+- **`previous`** — walks `errors.Unwrap` up to 5 levels, outermost-first. Stack traces are omitted from previous entries because the root error's stack already covers the throw site.
+
+```go
+root    := errors.New("connection refused")
+wrapped := fmt.Errorf("dial postgres: %w", root)
+c.Error(wrapped)
+// → error.previous[0] = { name: "*errors.errorString", message: "connection refused" }
+```
+
+See the [HTTP API contract](https://tracker.vendidit.com/docs/api/contract/) for the full wire shape.
 
 ## MinLevel filtering
 

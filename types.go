@@ -31,11 +31,30 @@ func eventSeverity(t EventType) int {
 }
 
 // SerializedError represents a language-native error converted to a
-// portable JSON structure matching the tracker API contract.
+// portable JSON structure matching the tracker API contract. Fields
+// beyond Name and Message are best-effort — they're populated when the
+// error or runtime exposes the data, and omitted otherwise. The shape
+// mirrors the TypeScript and PHP SDKs so dashboards render the same
+// fields regardless of which language emitted the event.
 type SerializedError struct {
-	Name    string `json:"name"`
-	Message string `json:"message"`
-	Stack   string `json:"stack,omitempty"`
+	Name     string                    `json:"name"`
+	Message  string                    `json:"message"`
+	Stack    string                    `json:"stack,omitempty"`
+	File     string                    `json:"file,omitempty"`
+	Line     int                       `json:"line,omitempty"`
+	Code     interface{}               `json:"code,omitempty"`
+	Previous []SerializedErrorPrevious `json:"previous,omitempty"`
+}
+
+// SerializedErrorPrevious is one link in the wrapped-error chain produced
+// by errors.Unwrap. Stack traces are intentionally omitted from previous
+// entries — the root error's stack already covers the throw site.
+type SerializedErrorPrevious struct {
+	Name    string      `json:"name"`
+	Message string      `json:"message"`
+	File    string      `json:"file,omitempty"`
+	Line    int         `json:"line,omitempty"`
+	Code    interface{} `json:"code,omitempty"`
 }
 
 // Context is an open map merged into every outgoing event.

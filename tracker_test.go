@@ -3,8 +3,10 @@ package tracker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -436,6 +438,84 @@ func TestErrorSerialization(t *testing.T) {
 	}
 	if se.Stack == "" {
 		t.Error("expected non-empty stack trace")
+	}
+}
+
+func TestErrorSerializationWalksUnwrapChain(t *testing.T) {
+	root := errors.New("root cause")
+	wrapped := fmt.Errorf("layer 1: %w", root)
+	outer := fmt.Errorf("outer: %w", wrapped)
+
+	se := SerializeError(outer)
+
+	if len(se.Previous) != 2 {
+		t.Fatalf("expected 2 previous entries, got %d", len(se.Previous))
+	}
+	if !strings.Contains(se.Previous[0].Message, "layer 1") {
+		t.Errorf("expected previous[0] to mention 'layer 1', got %q", se.Previous[0].Message)
+	}
+	if se.Previous[1].Message != "root cause" {
+		t.Errorf("expected previous[1].message=root cause, got %q", se.Previous[1].Message)
+	}
+}
+
+func TestErrorSerializationCapsPreviousDepth(t *testing.T) {
+	// Wrap an error 10 times — only maxPreviousDepth (5) should survive.
+	err := errors.New("base")
+	for i := 0; i < 10; i++ {
+		err = fmt.Errorf("wrap-%d: %w", i, err)
+	}
+	se := SerializeError(err)
+	if len(se.Previous) != maxPreviousDepth {
+		t.Errorf("expected %d previous entries, got %d", maxPreviousDepth, len(se.Previous))
+	}
+}
+
+// codedError implements both Code() int and the error interface so we
+// can exercise the Code-extraction path.
+type codedError struct {
+	msg  string
+	code int
+}
+
+func (e *codedError) Error() string { return e.msg }
+func (e *codedError) Code() int     { return e.code }
+
+func TestErrorSerializationExtractsCode(t *testing.T) {
+	se := SerializeError(&codedError{msg: "bad", code: 404})
+	if se.Code != 404 {
+		t.Errorf("expected code=404, got %v", se.Code)
+	}
+}
+
+func TestClientErrorStampsCallerFileAndLine(t *testing.T) {
+	var mu sync.Mutex
+	var received []Event
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var events []Event
+		json.NewDecoder(r.Body).Decode(&events)
+		mu.Lock()
+		received = append(received, events...)
+		mu.Unlock()
+		w.WriteHeader(201)
+	}))
+	defer srv.Close()
+
+	c := New(Config{Endpoint: srv.URL, FlushIntervalMs: 60000})
+	c.Error(errors.New("boom"))
+	c.Flush()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 1 || received[0].Error == nil {
+		t.Fatalf("expected 1 error event with Error set, got %+v", received)
+	}
+	if !strings.HasSuffix(received[0].Error.File, "tracker_test.go") {
+		t.Errorf("expected file to end with tracker_test.go, got %q", received[0].Error.File)
+	}
+	if received[0].Error.Line == 0 {
+		t.Errorf("expected non-zero line, got %d", received[0].Error.Line)
 	}
 }
 
