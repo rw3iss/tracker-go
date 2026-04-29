@@ -160,6 +160,8 @@ c.Error(wrapped)
 
 See the [HTTP API contract](https://tracker.vendidit.com/docs/api/contract/) for the full wire shape.
 
+Set `ErrorEnrichment: tracker.ErrorEnrichmentMinimal` on `Config` to opt out of the extra fields and emit only `name` / `message` / `stack`. Useful for very-high-rate error capture; the default `"full"` mode adds a single `runtime.Caller` plus an `errors.Unwrap` walk on top of the existing `runtime.Stack` cost — usually negligible.
+
 ## MinLevel filtering
 
 Set `MinLevel` to drop low-severity events. Events of type `"event"` always pass regardless.

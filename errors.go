@@ -56,6 +56,22 @@ func SerializeErrorAt(err error, file string, line int) SerializedError {
 	return out
 }
 
+// serializeErrorMinimal returns name/message/stack only — the cheap path
+// taken when ErrorEnrichment is set to "minimal". Skips the unwrap walk
+// and code-interface probes.
+func serializeErrorMinimal(err error) SerializedError {
+	if err == nil {
+		return SerializedError{Name: "NilError", Message: "<nil>"}
+	}
+	buf := make([]byte, 4096)
+	n := runtime.Stack(buf, false)
+	return SerializedError{
+		Name:    fmt.Sprintf("%T", err),
+		Message: err.Error(),
+		Stack:   string(buf[:n]),
+	}
+}
+
 // collectPreviousErrors walks errors.Unwrap up to maxPreviousDepth levels.
 // Outermost-first ordering matches the TS and PHP SDKs.
 func collectPreviousErrors(err error) []SerializedErrorPrevious {

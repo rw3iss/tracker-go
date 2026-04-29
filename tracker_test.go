@@ -488,6 +488,51 @@ func TestErrorSerializationExtractsCode(t *testing.T) {
 	}
 }
 
+func TestClientErrorMinimalEnrichmentSkipsExtras(t *testing.T) {
+	var mu sync.Mutex
+	var received []Event
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var events []Event
+		json.NewDecoder(r.Body).Decode(&events)
+		mu.Lock()
+		received = append(received, events...)
+		mu.Unlock()
+		w.WriteHeader(201)
+	}))
+	defer srv.Close()
+
+	c := New(Config{
+		Endpoint:        srv.URL,
+		FlushIntervalMs: 60000,
+		ErrorEnrichment: ErrorEnrichmentMinimal,
+	})
+
+	root := errors.New("root cause")
+	wrapped := fmt.Errorf("wrap: %w", root)
+	c.Error(wrapped)
+	c.Flush()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 1 || received[0].Error == nil {
+		t.Fatalf("expected 1 error event, got %+v", received)
+	}
+	se := received[0].Error
+	if se.Stack == "" {
+		t.Error("expected stack to still be present in minimal mode")
+	}
+	if se.File != "" {
+		t.Errorf("expected empty File in minimal mode, got %q", se.File)
+	}
+	if se.Line != 0 {
+		t.Errorf("expected zero Line in minimal mode, got %d", se.Line)
+	}
+	if len(se.Previous) != 0 {
+		t.Errorf("expected no Previous in minimal mode, got %d", len(se.Previous))
+	}
+}
+
 func TestClientErrorStampsCallerFileAndLine(t *testing.T) {
 	var mu sync.Mutex
 	var received []Event

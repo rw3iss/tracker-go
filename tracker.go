@@ -52,7 +52,26 @@ type Config struct {
 
 	// Debug enables internal diagnostic logging.
 	Debug bool
+
+	// ErrorEnrichment controls how much detail Client.Error extracts from
+	// the captured error.
+	//
+	//   "full" (default, also used when empty) — name, message, stack,
+	//     plus best-effort file/line (caller frame), code (Code() method),
+	//     and the wrapped-cause chain (errors.Unwrap).
+	//   "minimal" — name, message, stack only. Skips the caller lookup
+	//     and the unwrap walk. Use this for very-high-rate error capture
+	//     where the few-µs cost matters.
+	ErrorEnrichment ErrorEnrichmentMode
 }
+
+// ErrorEnrichmentMode controls the SerializedError detail level.
+type ErrorEnrichmentMode string
+
+const (
+	ErrorEnrichmentFull    ErrorEnrichmentMode = "full"
+	ErrorEnrichmentMinimal ErrorEnrichmentMode = "minimal"
+)
 
 func (c *Config) applyDefaults() {
 	if c.BatchSize <= 0 {
@@ -123,13 +142,18 @@ func New(config Config) *Client {
 
 // Error captures an error-level event from a Go error.
 //
-// The caller's file/line is stamped onto SerializedError so triage can
-// jump to the throw site. The wrapped-error chain (errors.Unwrap) is
-// walked up to maxPreviousDepth and serialized as Previous, mirroring
-// the TypeScript and PHP SDKs.
+// In "full" enrichment mode (default) the caller's file/line is stamped
+// onto SerializedError so triage can jump to the throw site, and the
+// wrapped-error chain (errors.Unwrap) is walked up to maxPreviousDepth
+// — mirroring the TypeScript and PHP SDKs.
+//
+// In "minimal" mode only name/message/stack are emitted, skipping the
+// caller lookup and unwrap walk.
 func (c *Client) Error(err error, opts ...Option) {
 	var se SerializedError
-	if _, file, line, ok := runtime.Caller(1); ok {
+	if c.config.ErrorEnrichment == ErrorEnrichmentMinimal {
+		se = serializeErrorMinimal(err)
+	} else if _, file, line, ok := runtime.Caller(1); ok {
 		se = SerializeErrorAt(err, file, line)
 	} else {
 		se = SerializeError(err)
