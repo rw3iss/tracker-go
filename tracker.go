@@ -54,28 +54,77 @@ type Config struct {
 	Debug bool
 
 	// ErrorEnrichment controls how much detail Client.Error extracts from
-	// the captured error.
+	// the captured error. See ErrorEnrichmentMode for the value space —
+	// the zero value means "full" (the cross-SDK default).
 	//
-	//   "full" (default, also used when empty) — name, message, stack,
-	//     plus best-effort file/line (caller frame), code (Code() method),
-	//     and the wrapped-cause chain (errors.Unwrap).
-	//   "minimal" — name, message, stack only.
+	// Examples:
+	//   ErrorEnrichment: tracker.ErrorEnrichmentFull         // every optional field
+	//   ErrorEnrichment: tracker.ErrorEnrichmentMinimal      // name/message/stack only
+	//   ErrorEnrichment: tracker.ErrorEnrichmentMode{Fields: &tracker.ErrorEnrichmentFields{
+	//       File: true, Line: true, // drop code + previous
+	//   }}
 	//
-	// Primarily a payload-size knob. CPU-wise the savings here are
-	// negligible — runtime.Stack runs in both modes (and dominates
-	// cost); "minimal" only skips a runtime.Caller lookup, three Code()
-	// type assertions, and the errors.Unwrap walk. The real benefit is
-	// fewer bytes on the wire when shipping at high volume.
+	// Primarily a payload-size knob. The CPU difference is negligible —
+	// runtime.Stack runs in both modes and dominates cost. The real
+	// benefit is fewer bytes on the wire at high volume.
 	ErrorEnrichment ErrorEnrichmentMode
 }
 
-// ErrorEnrichmentMode controls the SerializedError detail level.
-type ErrorEnrichmentMode string
+// ErrorEnrichmentMode is a tagged value: either a named mode ("full" /
+// "minimal") or a per-field override struct. Mirrors the cross-SDK
+// grammar where TS accepts true | false | 'full' | 'minimal' | object.
+//
+// Use the package-level helpers (ErrorEnrichmentFull, ErrorEnrichmentMinimal,
+// ErrorEnrichmentWithFields) rather than constructing this directly.
+type ErrorEnrichmentMode struct {
+	// Mode is "full", "minimal", or "" (zero = full). Ignored when
+	// Fields is non-nil.
+	Mode string
+	// Fields, when non-nil, takes precedence over Mode and lets the
+	// caller toggle individual SerializedError fields.
+	Fields *ErrorEnrichmentFields
+}
 
-const (
-	ErrorEnrichmentFull    ErrorEnrichmentMode = "full"
-	ErrorEnrichmentMinimal ErrorEnrichmentMode = "minimal"
+// ErrorEnrichmentFields is a per-field override struct. Each flag
+// controls whether the corresponding SerializedError field is emitted.
+// `name`, `message`, `stack` are always emitted regardless.
+type ErrorEnrichmentFields struct {
+	File     bool
+	Line     bool
+	Code     bool
+	Previous bool
+}
+
+// Predefined modes that match the cross-SDK named values.
+var (
+	ErrorEnrichmentFull    = ErrorEnrichmentMode{Mode: "full"}
+	ErrorEnrichmentMinimal = ErrorEnrichmentMode{Mode: "minimal"}
 )
+
+// ErrorEnrichmentWithFields builds a per-field override mode. Layered
+// on the "full" baseline — fields not set in the struct stay on, so
+// pass an explicit `false` to drop them.
+//
+// Example:
+//
+//	ErrorEnrichmentWithFields(ErrorEnrichmentFields{File: true, Line: true})
+//	// → only emits file + line; drops code + previous.
+func ErrorEnrichmentWithFields(f ErrorEnrichmentFields) ErrorEnrichmentMode {
+	return ErrorEnrichmentMode{Fields: &f}
+}
+
+// resolve returns concrete per-field flags for the runtime check.
+// Centralised so Client.Error and the bench code agree.
+func (m ErrorEnrichmentMode) resolve() ErrorEnrichmentFields {
+	if m.Fields != nil {
+		return *m.Fields
+	}
+	if m.Mode == "minimal" {
+		return ErrorEnrichmentFields{} // all false
+	}
+	// zero / "full" → all on
+	return ErrorEnrichmentFields{File: true, Line: true, Code: true, Previous: true}
+}
 
 func (c *Config) applyDefaults() {
 	if c.BatchSize <= 0 {
@@ -146,21 +195,24 @@ func New(config Config) *Client {
 
 // Error captures an error-level event from a Go error.
 //
-// In "full" enrichment mode (default) the caller's file/line is stamped
-// onto SerializedError so triage can jump to the throw site, and the
+// The caller's file/line is stamped onto SerializedError when File/Line
+// are enabled (default), so triage can jump to the throw site. The
 // wrapped-error chain (errors.Unwrap) is walked up to maxPreviousDepth
-// — mirroring the TypeScript and PHP SDKs.
+// when Previous is enabled — mirroring the TypeScript and PHP SDKs.
 //
-// In "minimal" mode only name/message/stack are emitted, skipping the
-// caller lookup and unwrap walk.
+// Per-field enrichment is controlled via Config.ErrorEnrichment.
 func (c *Client) Error(err error, opts ...Option) {
+	flags := c.config.ErrorEnrichment.resolve()
 	var se SerializedError
-	if c.config.ErrorEnrichment == ErrorEnrichmentMinimal {
-		se = serializeErrorMinimal(err)
-	} else if _, file, line, ok := runtime.Caller(1); ok {
-		se = SerializeErrorAt(err, file, line)
+	if flags.File || flags.Line || flags.Code || flags.Previous {
+		_, file, line, ok := runtime.Caller(1)
+		if ok {
+			se = serializeErrorWithFlags(err, flags, file, line)
+		} else {
+			se = serializeErrorWithFlags(err, flags, "", 0)
+		}
 	} else {
-		se = SerializeError(err)
+		se = serializeErrorMinimal(err)
 	}
 	msg := "<nil>"
 	if err != nil {

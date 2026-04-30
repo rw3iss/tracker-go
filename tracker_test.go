@@ -488,6 +488,47 @@ func TestErrorSerializationExtractsCode(t *testing.T) {
 	}
 }
 
+func TestClientErrorPerFieldEnrichment(t *testing.T) {
+	var mu sync.Mutex
+	var received []Event
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var events []Event
+		json.NewDecoder(r.Body).Decode(&events)
+		mu.Lock()
+		received = append(received, events...)
+		mu.Unlock()
+		w.WriteHeader(201)
+	}))
+	defer srv.Close()
+
+	c := New(Config{
+		Endpoint:        srv.URL,
+		FlushIntervalMs: 60000,
+		// Drop the previous chain only — keep file/line/code.
+		ErrorEnrichment: ErrorEnrichmentWithFields(ErrorEnrichmentFields{
+			File: true, Line: true, Code: true, Previous: false,
+		}),
+	})
+
+	root := errors.New("root cause")
+	c.Error(fmt.Errorf("wrap: %w", root))
+	c.Flush()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 1 || received[0].Error == nil {
+		t.Fatalf("expected 1 error event, got %+v", received)
+	}
+	se := received[0].Error
+	if se.File == "" {
+		t.Error("expected File to be set when File flag is on")
+	}
+	if len(se.Previous) != 0 {
+		t.Errorf("expected no Previous when Previous flag is off, got %d", len(se.Previous))
+	}
+}
+
 func TestClientErrorMinimalEnrichmentSkipsExtras(t *testing.T) {
 	var mu sync.Mutex
 	var received []Event
