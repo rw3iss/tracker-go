@@ -678,3 +678,130 @@ func TestWithOptions(t *testing.T) {
 		t.Errorf("expected context.extra=data, got %v", ev.Context["extra"])
 	}
 }
+
+// --- Dedup policy tests ---
+
+// dedupReceiveServer returns the first event the server receives. Helper
+// used by the tests below to keep the boilerplate down.
+func dedupReceiveServer(t *testing.T) (*httptest.Server, func() *Event) {
+	t.Helper()
+	var mu sync.Mutex
+	var received []Event
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var events []Event
+		_ = json.NewDecoder(r.Body).Decode(&events)
+		mu.Lock()
+		received = append(received, events...)
+		mu.Unlock()
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	first := func() *Event {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(received) == 0 {
+			return nil
+		}
+		ev := received[0]
+		return &ev
+	}
+	return srv, first
+}
+
+func TestDedupBypassMessagesPrefix(t *testing.T) {
+	srv, first := dedupReceiveServer(t)
+	defer srv.Close()
+	c := New(Config{
+		Endpoint:        srv.URL,
+		AppID:           "test-app",
+		BatchSize:       100,
+		FlushIntervalMs: 60000,
+		Dedup:           DedupPolicy{BypassMessages: []string{"bid."}},
+	})
+	c.Event("bid.place_committed")
+	c.Flush()
+	ev := first()
+	if ev == nil || ev.Dedup == nil || *ev.Dedup != false {
+		t.Fatalf("expected Dedup=false, got %+v", ev)
+	}
+}
+
+func TestDedupBypassMessagesNoMatchLeavesNil(t *testing.T) {
+	srv, first := dedupReceiveServer(t)
+	defer srv.Close()
+	c := New(Config{
+		Endpoint:        srv.URL,
+		AppID:           "test-app",
+		BatchSize:       100,
+		FlushIntervalMs: 60000,
+		Dedup:           DedupPolicy{BypassMessages: []string{"bid."}},
+	})
+	c.Info("unrelated")
+	c.Flush()
+	ev := first()
+	if ev == nil || ev.Dedup != nil {
+		t.Fatalf("expected Dedup=nil, got %+v", ev)
+	}
+}
+
+func TestDedupBypassPredicate(t *testing.T) {
+	srv, first := dedupReceiveServer(t)
+	defer srv.Close()
+	c := New(Config{
+		Endpoint:        srv.URL,
+		AppID:           "test-app",
+		BatchSize:       100,
+		FlushIntervalMs: 60000,
+		Dedup: DedupPolicy{
+			BypassPredicate: func(e *Event) bool { return e.Type == EventTypeEvent },
+		},
+	})
+	c.Event("page_view")
+	c.Flush()
+	ev := first()
+	if ev == nil || ev.Dedup == nil || *ev.Dedup != false {
+		t.Fatalf("expected Dedup=false from predicate, got %+v", ev)
+	}
+}
+
+func TestDedupBypassPredicatePanicDoesNotBlockCapture(t *testing.T) {
+	srv, first := dedupReceiveServer(t)
+	defer srv.Close()
+	c := New(Config{
+		Endpoint:        srv.URL,
+		AppID:           "test-app",
+		BatchSize:       100,
+		FlushIntervalMs: 60000,
+		Dedup: DedupPolicy{
+			BypassPredicate: func(e *Event) bool { panic("boom") },
+		},
+	})
+	c.Info("still works")
+	c.Flush()
+	ev := first()
+	if ev == nil || ev.Message != "still works" {
+		t.Fatalf("event was dropped after panic: %+v", ev)
+	}
+	if ev.Dedup != nil {
+		t.Fatalf("expected Dedup=nil after panic, got %v", *ev.Dedup)
+	}
+}
+
+func TestDedupExplicitWithDedupOverridesPolicy(t *testing.T) {
+	srv, first := dedupReceiveServer(t)
+	defer srv.Close()
+	c := New(Config{
+		Endpoint:        srv.URL,
+		AppID:           "test-app",
+		BatchSize:       100,
+		FlushIntervalMs: 60000,
+		Dedup:           DedupPolicy{BypassMessages: []string{"bid."}},
+	})
+	// Even though "bid." matches, the explicit WithDedup(true) wins.
+	c.Event("bid.place_committed", WithDedup(true))
+	c.Flush()
+	ev := first()
+	if ev == nil || ev.Dedup == nil || *ev.Dedup != true {
+		t.Fatalf("expected Dedup=true (explicit override), got %+v", ev)
+	}
+}

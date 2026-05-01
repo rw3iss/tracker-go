@@ -72,6 +72,13 @@ type Event struct {
 	Tags      []string         `json:"tags,omitempty"`
 	Error     *SerializedError `json:"error,omitempty"`
 	Context   Context          `json:"context,omitempty"`
+	// Dedup is the per-event dedup opt-out. When the pointer is non-nil
+	// and dereferences to false, the consumer's deduplicator skips this
+	// event entirely (no fingerprint compute, no cache I/O). nil / *true
+	// preserve the default dedup pipeline. The SDK stamps this field
+	// automatically when ClientOptions.Dedup is configured; per-event
+	// stamping via WithDedup also works.
+	Dedup *bool `json:"dedup,omitempty"`
 }
 
 // Option is a functional option applied to an Event before it is queued.

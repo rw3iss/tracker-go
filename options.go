@@ -32,3 +32,15 @@ func WithContext(ctx map[string]interface{}) Option {
 		}
 	}
 }
+
+// WithDedup explicitly sets the per-event dedup opt-out. WithDedup(false)
+// makes the consumer skip dedup for this event; WithDedup(true) opts back
+// in (useful for overriding ClientOptions.Dedup on a single call). Most
+// callers should configure ClientOptions.Dedup at init time and let the
+// SDK stamp this automatically.
+func WithDedup(dedup bool) Option {
+	return func(e *Event) {
+		v := dedup
+		e.Dedup = &v
+	}
+}

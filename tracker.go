@@ -68,6 +68,54 @@ type Config struct {
 	// runtime.Stack runs in both modes and dominates cost. The real
 	// benefit is fewer bytes on the wire at high volume.
 	ErrorEnrichment ErrorEnrichmentMode
+
+	// Dedup is the per-emitter dedup policy. When set, the SDK stamps
+	// `Event.Dedup = false` on captured events that match — the
+	// consumer's deduplicator then skips dedup for those events
+	// entirely. Lets each app declare its own "events that legitimately
+	// repeat" without coordinating with the tracker server.
+	//
+	// Either field is optional; both compose with OR. Per-event
+	// WithDedup() overrides the policy for a single call.
+	Dedup DedupPolicy
+}
+
+// DedupPolicy declares which events should bypass server-side dedup.
+// Mirrors the TypeScript SDK's `dedup: { bypassMessages, bypassPredicate }`.
+type DedupPolicy struct {
+	// BypassMessages stamps Dedup=false when Event.Message either equals
+	// or starts with any entry in this list. Most callers want the prefix
+	// form (`"bid."` matches `"bid.place_committed"`, `"bid.place_started"`, …).
+	BypassMessages []string
+
+	// BypassPredicate is an arbitrary predicate. Returning true stamps
+	// Dedup=false. Composes with BypassMessages (OR). A panic inside the
+	// predicate is recovered and treated as "no opinion" — never blocks
+	// capture.
+	BypassPredicate func(*Event) bool
+}
+
+// matches returns true when the event should be stamped Dedup=false
+// per this policy. Cheap allocation-free path for the common cases.
+func (p DedupPolicy) matches(e *Event) bool {
+	if len(p.BypassMessages) > 0 && e.Message != "" {
+		for _, m := range p.BypassMessages {
+			if e.Message == m || strings.HasPrefix(e.Message, m) {
+				return true
+			}
+		}
+	}
+	if p.BypassPredicate != nil {
+		matched := false
+		func() {
+			defer func() { _ = recover() }()
+			matched = p.BypassPredicate(e)
+		}()
+		if matched {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrorEnrichmentMode is a tagged value: either a named mode ("full" /
@@ -261,6 +309,13 @@ func (c *Client) Capture(event Event) {
 		if eventSeverity(event.Type) < eventSeverity(c.config.MinLevel) {
 			return
 		}
+	}
+
+	// Per-event dedup opt-out: stamp Dedup=false when the policy matches.
+	// Skip if the call site already set Dedup explicitly (WithDedup).
+	if event.Dedup == nil && c.config.Dedup.matches(&event) {
+		f := false
+		event.Dedup = &f
 	}
 
 	// beforeSend hook
