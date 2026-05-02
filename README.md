@@ -1,5 +1,7 @@
 # tracker-go
 
+[![Latest release](https://img.shields.io/github/v/release/Vendidit/tracker-go?label=release&color=blue)](https://github.com/Vendidit/tracker-go/releases)
+
 Go SDK for the Vendidit tracker platform — stdlib-only, zero external
 dependencies. Mirrors the surface of the [TypeScript emitter](https://tracker.vendidit.com/docs/sdk/typescript/)
 and speaks the same wire format, so events from Go services land in the
