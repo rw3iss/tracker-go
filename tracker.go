@@ -14,8 +14,10 @@ import (
 
 // Config holds all settings for a tracker Client.
 type Config struct {
-	// Endpoint is the base URL of the tracker server (required).
-	// Events are POSTed to {Endpoint}/tracker/events.
+	// Endpoint is the FULL URL events POST to — used as-is, no path
+	// appending. When unset / empty, falls back to DefaultEndpoint
+	// ("https://tracker.vendidit.com/ingest/events") so a fresh
+	// tracker.Init(Config{AppID: "foo"}) still works for the common case.
 	Endpoint string
 
 	// AppID identifies this application in tracked events.
@@ -174,6 +176,12 @@ func (m ErrorEnrichmentMode) resolve() ErrorEnrichmentFields {
 	return ErrorEnrichmentFields{File: true, Line: true, Code: true, Previous: true}
 }
 
+// DefaultEndpoint is the URL events POST to when Config.Endpoint is
+// unset / empty. Points at the public Vendidit tracker's ingest URL so
+// a fresh tracker.Init(Config{AppID: "foo"}) still works for the common
+// case. Operators on a self-hosted cluster override via Endpoint.
+const DefaultEndpoint = "https://tracker.vendidit.com/ingest/events"
+
 func (c *Config) applyDefaults() {
 	if c.BatchSize <= 0 {
 		c.BatchSize = 50
@@ -183,6 +191,20 @@ func (c *Config) applyDefaults() {
 	}
 	if c.MaxRetries <= 0 {
 		c.MaxRetries = 3
+	}
+	// Endpoint is the FULL URL — used as-is by Capture/flush, no path
+	// appending. Earlier versions of this SDK silently appended
+	// "/tracker/events" to the configured value, which double-pathed
+	// installations that set Endpoint to the actual ingest URL
+	// (resulting in POSTs to ".../ingest/events/tracker/events" → 404).
+	// Treating the value as the full URL is the only behaviour that
+	// reliably matches operator intent.
+	endpoint := strings.TrimSpace(c.Endpoint)
+	if endpoint == "" {
+		c.Endpoint = DefaultEndpoint
+	} else {
+		// Trim trailing slashes for symmetry with the PHP SDK.
+		c.Endpoint = strings.TrimRight(endpoint, "/")
 	}
 }
 
@@ -487,7 +509,11 @@ func (c *Client) sendEvents(events []*Event) {
 		return
 	}
 
-	endpoint := strings.TrimRight(c.config.Endpoint, "/") + "/tracker/events"
+	// Endpoint is the FULL URL — used as-is, no path appending. The
+	// constructor already resolved an unset value to the public tracker
+	// ingest URL, so this is always a complete URL by the time we get
+	// here. (See the comment in New() for the bug history.)
+	endpoint := c.config.Endpoint
 
 	for attempt := 0; attempt < c.config.MaxRetries; attempt++ {
 		if attempt > 0 {

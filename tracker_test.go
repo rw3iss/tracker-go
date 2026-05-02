@@ -679,6 +679,60 @@ func TestWithOptions(t *testing.T) {
 	}
 }
 
+// --- Endpoint resolution ---
+//
+// The SDK used to silently append "/tracker/events" to the configured
+// endpoint, so an env value of "https://tracker.vendidit.com/ingest/events"
+// produced POSTs to ".../ingest/events/tracker/events" (404, dropped).
+// These tests pin the contract: endpoint is the FULL URL, used as-is,
+// and missing/empty falls back to the public tracker default.
+
+func TestEndpointDefaultsToPublicTrackerWhenUnset(t *testing.T) {
+	c := New(Config{AppID: "test-app"})
+	if c.config.Endpoint != DefaultEndpoint {
+		t.Fatalf("expected default endpoint %q, got %q", DefaultEndpoint, c.config.Endpoint)
+	}
+}
+
+func TestEndpointDefaultsWhenEmptyString(t *testing.T) {
+	c := New(Config{Endpoint: "", AppID: "test-app"})
+	if c.config.Endpoint != DefaultEndpoint {
+		t.Fatalf("expected default endpoint %q, got %q", DefaultEndpoint, c.config.Endpoint)
+	}
+}
+
+func TestEndpointTrailingSlashIsTrimmed(t *testing.T) {
+	c := New(Config{Endpoint: "https://tracker.example.com/ingest/events/", AppID: "test-app"})
+	if c.config.Endpoint != "https://tracker.example.com/ingest/events" {
+		t.Fatalf("expected trailing slash trimmed, got %q", c.config.Endpoint)
+	}
+}
+
+func TestEndpointIsUsedAsTheFullUrlWithoutAppendingPath(t *testing.T) {
+	var receivedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedPath = r.URL.Path
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	// Endpoint includes a path — the SDK must POST exactly to that path,
+	// not srv.URL + "/tracker/events".
+	c := New(Config{
+		Endpoint:        srv.URL + "/ingest/events",
+		AppID:           "test-app",
+		BatchSize:       100,
+		FlushIntervalMs: 60000,
+	})
+	c.Info("hello")
+	c.Flush()
+
+	if receivedPath != "/ingest/events" {
+		t.Fatalf("expected POST to /ingest/events, got %q", receivedPath)
+	}
+}
+
 // --- Dedup policy tests ---
 
 // dedupReceiveServer returns the first event the server receives. Helper
