@@ -3,7 +3,7 @@
 <!-- Static badge: this repo is private, so shields.io's auto-fetch
      endpoint can't read its release list. Update the version segment
      below at each `git tag` + `gh release create`. -->
-[![Latest release](https://img.shields.io/badge/release-v0.2.0-blue)](https://github.com/Vendidit/tracker-go/releases)
+[![Latest release](https://img.shields.io/badge/release-v0.3.0-blue)](https://github.com/Vendidit/tracker-go/releases)
 
 Go SDK for the Vendidit tracker platform — stdlib-only, zero external
 dependencies. Mirrors the surface of the [TypeScript emitter](https://tracker.vendidit.com/docs/sdk/typescript/)
