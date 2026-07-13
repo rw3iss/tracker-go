@@ -3,25 +3,25 @@
 <!-- Static badge: this repo is private, so shields.io's auto-fetch
      endpoint can't read its release list. Update the version segment
      below at each `git tag` + `gh release create`. -->
-[![Latest release](https://img.shields.io/badge/release-v0.3.0-blue)](https://github.com/Vendidit/tracker-go/releases)
+[![Latest release](https://img.shields.io/badge/release-v0.3.0-blue)](https://github.com/rw3iss/tracker-go/releases)
 
-Go SDK for the Vendidit tracker platform — stdlib-only, zero external
-dependencies. Mirrors the surface of the [TypeScript emitter](https://tracker.vendidit.com/docs/sdk/typescript/)
+Go SDK for the rw3iss tracker platform — stdlib-only, zero external
+dependencies. Mirrors the surface of the [TypeScript emitter](https://tracker.ryanweiss.net/docs/sdk/typescript/)
 and speaks the same wire format, so events from Go services land in the
 same dashboard as everything else.
 
 ## Documentation
 
-- 📖 **[tracker.vendidit.com/docs](https://tracker.vendidit.com/docs/)** — full platform docs
-- 🚀 **[Go SDK guide](https://tracker.vendidit.com/docs/sdk/go/)** — install, init, capture
-- 📜 **[HTTP API contract](https://tracker.vendidit.com/docs/api/contract/)** — wire format
+- 📖 **[tracker.ryanweiss.net/docs](https://tracker.ryanweiss.net/docs/)** — full platform docs
+- 🚀 **[Go SDK guide](https://tracker.ryanweiss.net/docs/sdk/go/)** — install, init, capture
+- 📜 **[HTTP API contract](https://tracker.ryanweiss.net/docs/api/contract/)** — wire format
 
-Other SDKs: [TypeScript](https://github.com/Vendidit/tracker) · [PHP](https://github.com/Vendidit/tracker-php)
+Other SDKs: [TypeScript](https://github.com/rw3iss/tracker) · [PHP](https://github.com/rw3iss/tracker-php)
 
 ## Install
 
 ```bash
-go get github.com/Vendidit/tracker-go
+go get github.com/rw3iss/tracker-go
 ```
 
 ## Quickstart
@@ -31,13 +31,13 @@ package main
 
 import (
     "errors"
-    tracker "github.com/Vendidit/tracker-go"
+    tracker "github.com/rw3iss/tracker-go"
 )
 
 func main() {
     // Initialize the singleton
     t := tracker.Init(tracker.Config{
-        Endpoint:    "https://tracker.vendidit.com",
+        Endpoint:    "https://tracker.ryanweiss.net",
         AppID:       "api-server",
         APIKey:      "your-api-key",
         Environment: "production",
@@ -163,7 +163,7 @@ c.Error(wrapped)
 // → error.previous[0] = { name: "*errors.errorString", message: "connection refused" }
 ```
 
-See the [HTTP API contract](https://tracker.vendidit.com/docs/api/contract/) for the full wire shape.
+See the [HTTP API contract](https://tracker.ryanweiss.net/docs/api/contract/) for the full wire shape.
 
 `Config.ErrorEnrichment` accepts a few shapes:
 
@@ -188,7 +188,7 @@ Set `MinLevel` to drop low-severity events. Events of type `"event"` always pass
 
 ```go
 c := tracker.New(tracker.Config{
-    Endpoint: "https://tracker.vendidit.com",
+    Endpoint: "https://tracker.ryanweiss.net",
     MinLevel: tracker.EventTypeWarning, // drops debug and info
 })
 ```
@@ -201,7 +201,7 @@ Modify or drop events before they enter the queue:
 
 ```go
 c := tracker.New(tracker.Config{
-    Endpoint: "https://tracker.vendidit.com",
+    Endpoint: "https://tracker.ryanweiss.net",
     BeforeSend: func(e *tracker.Event) *tracker.Event {
         // Redact sensitive data
         if e.Payload != nil {

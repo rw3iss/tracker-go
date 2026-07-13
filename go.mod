@@ -1,3 +1,3 @@
-module github.com/Vendidit/tracker-go
+module github.com/rw3iss/tracker-go
 
 go 1.21

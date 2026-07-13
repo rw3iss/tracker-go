@@ -682,7 +682,7 @@ func TestWithOptions(t *testing.T) {
 // --- Endpoint resolution ---
 //
 // The SDK used to silently append "/tracker/events" to the configured
-// endpoint, so an env value of "https://tracker.vendidit.com/ingest/events"
+// endpoint, so an env value of "https://tracker.ryanweiss.net/ingest/events"
 // produced POSTs to ".../ingest/events/tracker/events" (404, dropped).
 // These tests pin the contract: endpoint is the FULL URL, used as-is,
 // and missing/empty falls back to the public tracker default.

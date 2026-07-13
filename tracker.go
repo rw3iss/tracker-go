@@ -16,7 +16,7 @@ import (
 type Config struct {
 	// Endpoint is the FULL URL events POST to — used as-is, no path
 	// appending. When unset / empty, falls back to DefaultEndpoint
-	// ("https://tracker.vendidit.com/ingest/events") so a fresh
+	// ("https://tracker.ryanweiss.net/ingest/events") so a fresh
 	// tracker.Init(Config{AppID: "foo"}) still works for the common case.
 	Endpoint string
 
@@ -177,10 +177,10 @@ func (m ErrorEnrichmentMode) resolve() ErrorEnrichmentFields {
 }
 
 // DefaultEndpoint is the URL events POST to when Config.Endpoint is
-// unset / empty. Points at the public Vendidit tracker's ingest URL so
+// unset / empty. Points at the public rw3iss tracker's ingest URL so
 // a fresh tracker.Init(Config{AppID: "foo"}) still works for the common
 // case. Operators on a self-hosted cluster override via Endpoint.
-const DefaultEndpoint = "https://tracker.vendidit.com/ingest/events"
+const DefaultEndpoint = "https://tracker.ryanweiss.net/ingest/events"
 
 func (c *Config) applyDefaults() {
 	if c.BatchSize <= 0 {
